@@ -874,7 +874,8 @@ function ScaleControl({
   onSelect: (shape: Shape) => void;
   onPick: (lineIndex: number, hex: string) => void;
 }) {
-  const [line, setLine] = useState(0);
+  const [chosenLine, setLine] = useState(0);
+  const line = Math.min(chosenLine, Math.max(level - 1, 0));
   return (
     <div className="flex flex-col items-center gap-1.5">
       <span className="text-xs font-black text-muted-foreground">{SCALE_LABELS[scale]}</span>

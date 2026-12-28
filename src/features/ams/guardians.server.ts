@@ -244,15 +244,34 @@ export async function createGuardianInvitations(
     }
     const name = (override?.name ?? draft?.fullName ?? "").trim() || null;
     const email = (override?.email ?? draft?.email ?? "").trim() || null;
-    const token = newToken();
 
-    // One live invitation per child.
+    // Links never expire: keep the one already sent working instead of replacing it.
+    const { data: live } = await supabase
+      .from("parent_invitations")
+      .update({ parent_name: name, parent_phone: phone, parent_email: email })
+      .eq("child_id", row.id)
+      .eq("status", "pending")
+      .select("token")
+      .limit(1);
+    if (live?.[0]) {
+      created.push({
+        childId: row.id,
+        childName: row.name_ar,
+        parentName: name,
+        parentPhone: phone,
+        token: live[0].token,
+      });
+      continue;
+    }
+
+    // Clear revoked rows so the child's new invitation is the only open one.
     await supabase
       .from("parent_invitations")
       .delete()
       .eq("child_id", row.id)
       .neq("status", "accepted");
 
+    const token = newToken();
     const { error: insertError } = await supabase.from("parent_invitations").insert({
       application_id: app.id,
       child_id: row.id,
@@ -291,7 +310,7 @@ export async function claimInvitation(supabase: Db, token: string) {
     const map: Record<string, string> = {
       invitation_not_found: "رابط الدعوة غير صحيح.",
       invitation_revoked: "تم إلغاء هذه الدعوة، تواصل مع إدارة المدرسة.",
-      invitation_expired: "انتهت صلاحية رابط الدعوة، اطلب رابطًا جديدًا من المدرسة.",
+      already_linked: "هذا الطفل مرتبط بحساب ولي أمر آخر، تواصل مع إدارة المدرسة.",
     };
     const key = Object.keys(map).find((k) => error.message.includes(k));
     throw new Error(key ? map[key] : "تعذّر إتمام الربط، حاول مرة أخرى.");
