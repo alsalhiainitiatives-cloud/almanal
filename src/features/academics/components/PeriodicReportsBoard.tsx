@@ -1,15 +1,15 @@
 /**
- * Half-year / annual reports of one classroom: create, clone, fill, show to
- * guardians and print.
+ * Half-year / annual reports of one classroom: create, clone, fill,
+ * and edit the activities they contain. Issuing them is PeriodicIssueBoard.
  */
-import { useCallback, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Copy, Eye, EyeOff, FilePlus2, Loader2, Pencil, Printer } from "lucide-react";
+import { Copy, FilePlus2, FileText, ListChecks, Loader2, Pencil, Printer } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -19,41 +19,29 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import {
-  ALL_CODES,
-  DEFAULT_PRINCIPAL_NAME,
-  EMPTY_FIELDS,
   PERIODS,
   PERIOD_OPTION_LABELS,
-  academicYearOf,
-  academicYearOptions,
-  defaultPeriod,
-  filledCount,
   mergePatch,
   type PeriodicBoard,
-  type PeriodicDocumentData,
   type PeriodicPatch,
   type PeriodicReport,
   type PeriodKey,
 } from "../periodic";
-import {
-  periodicBoard,
-  periodicClone,
-  periodicCreate,
-  periodicSave,
-  periodicSetVisibility,
-} from "@/lib/periodic.functions";
+import { periodicClone, periodicCreate, periodicSave } from "@/lib/periodic.functions";
 import { useAutoSaver } from "../use-auto-saver";
 import type { Shape } from "./EvaluationShapes";
+import {
+  Message,
+  PeriodicFilters,
+  Picker,
+  Progress,
+  draftReport,
+  usePeriodicBoard,
+  usePeriodicVisibility,
+} from "./PeriodicBoardState";
 import { PeriodicReportEditor } from "./PeriodicReportEditor";
 import { PeriodicReportPrint } from "./PeriodicReportPrint";
+import { PeriodicTemplateEditor } from "./PeriodicTemplateEditor";
 
 type Save = PeriodicPatch & { childId: string; academicYear: string; period: PeriodKey };
 
@@ -61,43 +49,17 @@ const mergeSave = (previous: Save, next: Save): Save => ({ ...next, ...mergePatc
 
 const FROM_PERIOD = "period";
 
-function draftReport(childId: string, period: PeriodKey): PeriodicReport {
-  return {
-    ...EMPTY_FIELDS,
-    principalName: DEFAULT_PRINCIPAL_NAME,
-    childId,
-    period,
-    levels: {},
-    published: false,
-  };
-}
-
 export function PeriodicReportsBoard() {
-  const load = useServerFn(periodicBoard);
+  const board = usePeriodicBoard();
+  const { academicYear, period, queryKey, data, children, room, selectedId } = board;
   const save = useServerFn(periodicSave);
   const create = useServerFn(periodicCreate);
-  const setVisibility = useServerFn(periodicSetVisibility);
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
 
-  const [today] = useState(() => new Date());
-  const [classroomId, setClassroomId] = useState<string | null>(null);
-  const [academicYear, setAcademicYear] = useState(() => academicYearOf(today));
-  const [period, setPeriod] = useState<PeriodKey>(() => defaultPeriod(today));
   const [childId, setChildId] = useState<string | null>(null);
   const [printChildId, setPrintChildId] = useState<string | null>(null);
   const [cloneOpen, setCloneOpen] = useState(false);
-
-  const queryKey = useMemo(
-    () => ["periodic-board", classroomId, academicYear, period],
-    [classroomId, academicYear, period],
-  );
-  const { data, isLoading, error } = useQuery({
-    queryKey,
-    queryFn: () => load({ data: { classroomId, academicYear, period } }),
-    // A refetch while an edit is still being saved would show the old value.
-    refetchOnWindowFocus: false,
-  });
+  const [editingItems, setEditingItems] = useState(false);
 
   const { saver, status } = useAutoSaver<Save>((value) => save({ data: value }), mergeSave);
 
@@ -108,10 +70,10 @@ export function PeriodicReportsBoard() {
 
   const edit = useCallback(
     (target: string, change: (report: PeriodicReport) => PeriodicPatch) => {
-      const board = queryClient.getQueryData<PeriodicBoard>(queryKey);
-      if (!board) return;
-      const existing = board.reports.find((report) => report.childId === target);
-      const base = existing ?? draftReport(target, period);
+      const cached = queryClient.getQueryData<PeriodicBoard>(queryKey);
+      if (!cached) return;
+      const existing = cached.reports.find((report) => report.childId === target);
+      const base = existing ?? draftReport(target, selectedId, period);
       const patch = change(base);
       const next: PeriodicReport = {
         ...base,
@@ -119,10 +81,10 @@ export function PeriodicReportsBoard() {
         levels: { ...base.levels, ...patch.levels },
       };
       queryClient.setQueryData<PeriodicBoard>(queryKey, {
-        ...board,
+        ...cached,
         reports: existing
-          ? board.reports.map((report) => (report === existing ? next : report))
-          : [...board.reports, next],
+          ? cached.reports.map((report) => (report === existing ? next : report))
+          : [...cached.reports, next],
       });
       saver.schedule(`${target}|${academicYear}|${period}`, {
         childId: target,
@@ -133,7 +95,7 @@ export function PeriodicReportsBoard() {
         fields: existing ? patch.fields : { principalName: base.principalName, ...patch.fields },
       });
     },
-    [academicYear, period, queryClient, queryKey, saver],
+    [academicYear, period, queryClient, queryKey, saver, selectedId],
   );
 
   const selectLevel = useCallback(
@@ -161,65 +123,37 @@ export function PeriodicReportsBoard() {
     onError: (e: Error) => toast.error(e.message || "تعذّر إنشاء التقارير."),
   });
 
-  const visibilityMutation = useMutation({
-    mutationFn: async (input: { childIds: string[]; visible: boolean }) => {
-      if (!(await saver.flush())) throw new Error("احفظي التعديلات أولًا ثم أعيدي المحاولة.");
-      return setVisibility({ data: { ...input, academicYear, period } });
-    },
-    onSuccess: async (result, input) => {
-      toast.success(
-        input.visible
-          ? `أصبح ${result.changed} تقرير ظاهرًا لأولياء الأمور.`
-          : `تم إخفاء ${result.changed} تقرير عن أولياء الأمور.`,
-      );
-      await refresh();
-    },
-    onError: (e: Error) => toast.error(e.message || "تعذّر تغيير ظهور التقرير."),
-  });
+  const visibilityMutation = usePeriodicVisibility(board, () => saver.flush());
 
-  if (error) {
-    return <Message text={error instanceof Error ? error.message : "تعذّر تحميل التقارير."} />;
+  if (board.error) {
+    return (
+      <Message
+        text={board.error instanceof Error ? board.error.message : "تعذّر تحميل التقارير."}
+      />
+    );
   }
 
-  const children = data?.children ?? [];
-  const reportByChild = new Map((data?.reports ?? []).map((report) => [report.childId, report]));
-  const room = data?.classrooms.find((item) => item.id === data.selectedClassroomId);
   const childIndex = children.findIndex((child) => child.id === childId);
   const child = children[childIndex];
   const previousChild = children[childIndex - 1];
   const nextChild = children[childIndex + 1];
-  const visibleCount = children.filter((item) => reportByChild.get(item.id)?.published).length;
+  const printed = printChildId ? board.documentFor(printChildId) : null;
+  const template = data?.templates[selectedId];
 
-  const documentFor = (target: string): PeriodicDocumentData | null => {
-    const kid = children.find((item) => item.id === target);
-    if (!kid || !data) return null;
-    const report = reportByChild.get(target) ?? draftReport(target, period);
-    const notes: PeriodicDocumentData["notes"] = { [period]: report };
-    for (const other of data.otherNotes) {
-      if (other.childId === target) notes[other.period] = other;
-    }
-    return {
-      childName: kid.nameAr,
-      childNameEn: kid.nameEn,
-      classroomName: room?.nameAr ?? "—",
-      academicYear,
-      period,
-      levels: report.levels,
-      notes,
-    };
-  };
-  const printed = printChildId ? documentFor(printChildId) : null;
-
-  const changeBulkVisibility = async (visible: boolean) => {
-    const ok = await confirm({
-      title: visible ? "إظهار تقارير الفصل لأولياء الأمور؟" : "إخفاء تقارير الفصل عن أولياء الأمور؟",
-      description: visible
-        ? "سيرى كل ولي أمر تقرير طفله فقط. التقارير الفارغة تبقى مخفية."
-        : "لن يتمكن أولياء الأمور من فتح تقارير هذه الفترة حتى تظهريها مرة أخرى.",
-      confirmLabel: visible ? "إظهار" : "إخفاء",
-    });
-    if (ok) visibilityMutation.mutate({ childIds: children.map((item) => item.id), visible });
-  };
+  if (editingItems && data && room && template) {
+    return (
+      <PeriodicTemplateEditor
+        classroom={room}
+        classrooms={data.classrooms}
+        academicYear={academicYear}
+        period={period}
+        template={template}
+        reports={data.reports}
+        onSaved={refresh}
+        onClose={() => setEditingItems(false)}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -228,7 +162,8 @@ export function PeriodicReportsBoard() {
           key={child.id}
           childName={child.nameAr}
           subtitle={`${room?.nameAr ?? ""} · ${PERIOD_OPTION_LABELS[period]} · ${academicYear}`}
-          report={reportByChild.get(child.id) ?? draftReport(child.id, period)}
+          sections={board.layoutOf(child.id).sections}
+          report={board.reportOf(child.id)}
           status={status}
           onRetry={() => void saver.flush()}
           onSelect={selectLevel}
@@ -242,37 +177,15 @@ export function PeriodicReportsBoard() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-end gap-3 rounded-3xl border border-border/60 bg-card p-4">
-            <Picker
-              label="الفصل"
-              value={data?.selectedClassroomId ?? ""}
-              onChange={setClassroomId}
-              options={(data?.classrooms ?? []).map((item) => ({
-                value: item.id,
-                label: `${item.nameAr} — ${item.stageNameAr}`,
-              }))}
-            />
-            <Picker
-              label="الفترة"
-              value={period}
-              onChange={(value) => setPeriod(value as PeriodKey)}
-              options={PERIODS.map((value) => ({ value, label: PERIOD_OPTION_LABELS[value] }))}
-            />
-            <Picker
-              label="العام الدراسي"
-              value={academicYear}
-              onChange={setAcademicYear}
-              options={academicYearOptions(today).map((value) => ({ value, label: value }))}
-            />
-          </div>
+          <PeriodicFilters board={board} />
 
-          {children.length ? (
+          {template ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 size="sm"
-                disabled={createMutation.isPending}
-                onClick={() => createMutation.mutate(data?.selectedClassroomId ?? null)}
+                disabled={createMutation.isPending || !children.length}
+                onClick={() => createMutation.mutate(selectedId || null)}
               >
                 {createMutation.isPending ? (
                   <Loader2 className="size-4 animate-spin" />
@@ -293,7 +206,13 @@ export function PeriodicReportsBoard() {
                   إنشاء لجميع الفصول
                 </Button>
               ) : null}
-              <Button type="button" size="sm" variant="outline" onClick={() => setCloneOpen(true)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!children.length}
+                onClick={() => setCloneOpen(true)}
+              >
                 <Copy className="size-4" />
                 استنساخ
               </Button>
@@ -302,26 +221,22 @@ export function PeriodicReportsBoard() {
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={visibilityMutation.isPending}
-                onClick={() => void changeBulkVisibility(true)}
+                className="border-primary/40 text-primary"
+                onClick={() => void saver.flush().then((saved) => saved && setEditingItems(true))}
               >
-                <Eye className="size-4" />
-                إظهار الكل لأولياء الأمور
+                <ListChecks className="size-4" />
+                تعديل بنود التقرير
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={visibilityMutation.isPending || visibleCount === 0}
-                onClick={() => void changeBulkVisibility(false)}
-              >
-                <EyeOff className="size-4" />
-                إخفاء الكل
+              <Button asChild size="sm" variant="outline">
+                <Link to="/ams/academics/reports" search={{ view: "periodic" }}>
+                  <FileText className="size-4" />
+                  إصدار التقارير وإظهارها
+                </Link>
               </Button>
             </div>
           ) : null}
 
-          {isLoading ? (
+          {board.isLoading ? (
             <div className="grid place-items-center p-14">
               <Loader2 className="size-6 animate-spin text-primary" />
             </div>
@@ -332,9 +247,8 @@ export function PeriodicReportsBoard() {
           ) : (
             <ul className="divide-y divide-border/60 rounded-3xl border border-border/60 bg-card">
               {children.map((item) => {
-                const report = reportByChild.get(item.id);
-                const filled = report ? filledCount(report.levels) : 0;
-                const percent = Math.round((filled / ALL_CODES.length) * 100);
+                const exists = board.hasReport(item.id);
+                const { filled, total } = board.progressOf(item.id);
                 return (
                   <li key={item.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
                     <button
@@ -344,29 +258,7 @@ export function PeriodicReportsBoard() {
                     >
                       {item.nameAr}
                     </button>
-                    <div className="w-40">
-                      <p className="text-xs font-bold text-muted-foreground">
-                        {report ? `${filled} من ${ALL_CODES.length}` : "لم يُنشأ بعد"}
-                      </p>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
-                      </div>
-                    </div>
-                    <label className="flex w-32 items-center gap-2 text-xs font-bold text-muted-foreground">
-                      <span dir="ltr" className="inline-flex">
-                        <Switch
-                          checked={report?.published ?? false}
-                          disabled={
-                            visibilityMutation.isPending || (!report?.published && filled === 0)
-                          }
-                          onCheckedChange={(visible) =>
-                            visibilityMutation.mutate({ childIds: [item.id], visible })
-                          }
-                          aria-label={`ظهور تقرير ${item.nameAr} لولي الأمر`}
-                        />
-                      </span>
-                      {report?.published ? "ظاهر" : "مخفي"}
-                    </label>
+                    <Progress filled={filled} total={total} exists={exists} />
                     <div className="flex gap-2">
                       <Button type="button" size="sm" onClick={() => setChildId(item.id)}>
                         <Pencil className="size-4" />
@@ -376,7 +268,7 @@ export function PeriodicReportsBoard() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!report}
+                        disabled={!exists}
                         onClick={() => setPrintChildId(item.id)}
                       >
                         <Printer className="size-4" />
@@ -395,9 +287,7 @@ export function PeriodicReportsBoard() {
         <CloneDialog
           period={period}
           academicYear={academicYear}
-          sources={children.filter(
-            (item) => filledCount(reportByChild.get(item.id)?.levels ?? {}) > 0,
-          )}
+          sources={children.filter((item) => board.progressOf(item.id).filled > 0)}
           childIds={children.map((item) => item.id)}
           onClose={() => setCloneOpen(false)}
           onDone={refresh}
@@ -501,43 +391,5 @@ function CloneDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Picker({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  return (
-    <div className="min-w-52 space-y-1.5">
-      <p className="text-xs font-black text-muted-foreground">{label}</p>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder={label} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
-function Message({ text }: { text: string }) {
-  return (
-    <p className="rounded-3xl border-2 border-dashed border-border/70 bg-card p-10 text-center text-sm font-black text-foreground">
-      {text}
-    </p>
   );
 }

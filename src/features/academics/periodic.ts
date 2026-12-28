@@ -1,6 +1,7 @@
 /** Client-safe types and helpers for the half-year / annual Montessori report. */
 import type { TriangleLevel } from "./assessments";
-import { PERIODIC_SECTIONS, type PeriodicItem, type PeriodicSection } from "./periodic-template";
+import type { TemplateSection } from "./periodic-sections";
+import type { PeriodicItem, PeriodicSection } from "./periodic-template";
 
 export const PERIODS = ["t1p1", "t1p2", "t2p1", "t2p2"] as const;
 export type PeriodKey = (typeof PERIODS)[number];
@@ -44,6 +45,8 @@ export const EMPTY_FIELDS: PeriodicFields = {
 
 export type PeriodicReport = PeriodicFields & {
   childId: string;
+  /** Classroom whose activities this report shows: the one it was filled in. */
+  classroomId: string;
   period: PeriodKey;
   levels: PeriodicLevels;
   published: boolean;
@@ -56,6 +59,7 @@ export type PeriodicDocumentData = {
   classroomName: string;
   academicYear: string;
   period: PeriodKey;
+  sections: PeriodicSection[];
   levels: PeriodicLevels;
   /** Notes of each period of the year that exists; the paper has four blocks. */
   notes: Partial<Record<PeriodKey, PeriodicFields>>;
@@ -69,6 +73,8 @@ export type PeriodicBoard = {
   reports: PeriodicReport[];
   /** Notes of the other periods of the same year, for the printed notes pages. */
   otherNotes: (PeriodicFields & { childId: string; period: PeriodKey })[];
+  /** Report activities per classroom: the selected one, and any a child was filled in before moving. */
+  templates: Record<string, TemplateSection[]>;
 };
 
 export type PeriodicPatch = { levels: PeriodicLevels; fields: Partial<PeriodicFields> };
@@ -89,10 +95,8 @@ export function sectionCodes(section: PeriodicSection): string[] {
   return section.columns.flat().flatMap((entry) => ("heading" in entry ? [] : itemCodes(entry)));
 }
 
-export const ALL_CODES: string[] = PERIODIC_SECTIONS.flatMap(sectionCodes);
-
 /** How many of the given activities carry a level. */
-export function filledCount(levels: PeriodicLevels, codes: string[] = ALL_CODES): number {
+export function filledCount(levels: PeriodicLevels, codes: string[]): number {
   return codes.filter((code) => (levels[code] ?? 0) > 0).length;
 }
 

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AssessmentsBoard } from "@/features/academics/components/AssessmentsBoard";
+import { FollowUpTabs, followUpSearch } from "@/features/academics/components/FollowUpTabs";
 import { PeriodicReportsBoard } from "@/features/academics/components/PeriodicReportsBoard";
 import { TeacherEvaluationGuide } from "@/features/academics/components/TeacherEvaluationGuide";
 import { canEditCurriculum } from "@/features/academics/academics";
@@ -9,8 +9,7 @@ import { AmsShell } from "@/features/ams/components/AmsShell";
 import { useAuth } from "@/features/auth/AuthProvider";
 
 export const Route = createFileRoute("/_authenticated/ams/academics/assessments")({
-  validateSearch: (search: Record<string, unknown>): { view?: "periodic" } =>
-    search["view"] === "periodic" ? { view: "periodic" } : {},
+  validateSearch: followUpSearch,
   head: () => ({
     meta: [
       { title: "التقييمات — التتبع الأكاديمي | مدارس وروضة المنال" },
@@ -39,36 +38,14 @@ function AssessmentsPage() {
   }
 
   return (
-    <AmsShell
-      title="التقييمات"
-      description="المتابعة الأسبوعية والشهرية، والتقرير النصف سنوي والسنوي"
-      wide
-    >
-      <div className="space-y-5">
-        <TeacherEvaluationGuide />
-        <Tabs
-          dir="rtl"
-          value={view ?? "weekly"}
-          onValueChange={(value) =>
-            navigate({ search: value === "periodic" ? { view: "periodic" } : {} })
-          }
-        >
-          <TabsList className="h-auto flex-wrap">
-            <TabsTrigger value="weekly" className="font-bold">
-              المتابعة الأسبوعية والشهرية
-            </TabsTrigger>
-            <TabsTrigger value="periodic" className="font-bold">
-              المتابعة النصف سنوي والسنوي
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="weekly" className="mt-4">
-            <AssessmentsBoard />
-          </TabsContent>
-          <TabsContent value="periodic" className="mt-4">
-            <PeriodicReportsBoard />
-          </TabsContent>
-        </Tabs>
-      </div>
+    <AmsShell title="التقييمات" wide>
+      <FollowUpTabs
+        view={view ?? "weekly"}
+        onChange={(next) => navigate({ search: next === "periodic" ? { view: next } : {} })}
+        header={<TeacherEvaluationGuide />}
+        weekly={<AssessmentsBoard />}
+        periodic={<PeriodicReportsBoard />}
+      />
     </AmsShell>
   );
 }

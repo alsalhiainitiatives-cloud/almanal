@@ -17,6 +17,15 @@ import {
   type PeriodicPatch,
   type PeriodKey,
 } from "./periodic";
+import {
+  DEFAULT_TEMPLATE,
+  normalizeSection,
+  resolveTemplate,
+  visibleSections,
+  type StoredSection,
+  type TemplateEntry,
+  type TemplateSection,
+} from "./periodic-sections";
 
 type Db = SupabaseClient<Database>;
 
@@ -57,6 +66,44 @@ function levelsOf(raw: unknown): PeriodicLevels {
 function fail(message: string, error: unknown): never {
   console.error("[periodic-reports]", message, error);
   throw new Error(message);
+}
+
+/** Every stored section of the classrooms up to the given school year. */
+async function storedSections(
+  supabase: Db,
+  classroomIds: string[],
+  academicYear: string,
+): Promise<StoredSection[]> {
+  if (!classroomIds.length) return [];
+  const stored: StoredSection[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("periodic_template_sections")
+      .select("classroom_id, academic_year, period, section_key, title, lang, scale, sort_order, hidden, entries")
+      .in("classroom_id", classroomIds)
+      .lte("academic_year", academicYear)
+      .order("classroom_id")
+      .order("academic_year")
+      .order("period")
+      .order("section_key")
+      .range(from, from + 999);
+    if (error) fail("تعذّر تحميل بنود التقرير.", error);
+    for (const row of data ?? []) {
+      stored.push({
+        classroomId: row.classroom_id,
+        academicYear: row.academic_year,
+        period: row.period as PeriodKey,
+        key: row.section_key,
+        title: row.title,
+        lang: row.lang === "en" ? "en" : "ar",
+        scale: row.scale === "growth" ? "growth" : "performance",
+        sortOrder: row.sort_order,
+        hidden: row.hidden,
+        entries: row.entries as unknown as TemplateEntry[],
+      });
+    }
+    if ((data ?? []).length < 1000) return stored;
+  }
 }
 
 /** Classrooms the signed-in user may report on: all for staff, own for teachers. */
@@ -115,6 +162,7 @@ export async function getPeriodicBoard(
     children: [],
     reports: [],
     otherNotes: [],
+    templates: {},
   };
   if (!selected) return empty;
 
@@ -123,12 +171,18 @@ export async function getPeriodicBoard(
   });
   if (kidsError) fail("تعذّر تحميل أطفال الفصل.", kidsError);
   const ids = (kids ?? []).map((kid) => kid.id);
-  if (!ids.length) return empty;
+  const templatesOf = async (classroomIds: string[]) => {
+    const stored = await storedSections(supabase, classroomIds, input.academicYear);
+    return Object.fromEntries(
+      classroomIds.map((classroomId) => [classroomId, resolveTemplate(stored, { ...input, classroomId })]),
+    );
+  };
+  if (!ids.length) return { ...empty, templates: await templatesOf([selected]) };
 
   const [current, others, names] = await Promise.all([
     supabase
       .from("periodic_reports")
-      .select(`${NOTE_COLUMNS}, levels, published`)
+      .select(`${NOTE_COLUMNS}, levels, published, classroom_id`)
       .in("child_id", ids)
       .eq("academic_year", input.academicYear)
       .eq("period", input.period),
@@ -144,22 +198,31 @@ export async function getPeriodicBoard(
   if (current.error) fail("تعذّر تحميل التقارير.", current.error);
   if (others.error) fail("تعذّر تحميل التقارير.", others.error);
   const nameEn = new Map((names.data ?? []).map((row) => [row.id, row.name_en]));
+  const reports = (current.data ?? []).map((row) => {
+    const levels = levelsOf(row.levels);
+    return {
+      ...fieldsOf(row),
+      childId: row.child_id,
+      // A report nobody filled yet follows the child to the current classroom.
+      classroomId: Object.keys(levels).length ? (row.classroom_id ?? selected) : selected,
+      period: row.period as PeriodKey,
+      levels,
+      published: row.published,
+    };
+  });
 
   return {
     ...empty,
+    templates: await templatesOf([
+      ...new Set([selected, ...reports.map((report) => report.classroomId)]),
+    ]),
     children: (kids ?? []).map((kid) => ({
       id: kid.id,
       nameAr: kid.name_ar,
       nameEn: nameEn.get(kid.id) ?? null,
       studentNumber: kid.student_number,
     })),
-    reports: (current.data ?? []).map((row) => ({
-      ...fieldsOf(row),
-      childId: row.child_id,
-      period: row.period as PeriodKey,
-      levels: levelsOf(row.levels),
-      published: row.published,
-    })),
+    reports,
     otherNotes: (others.data ?? []).map((row) => ({
       ...fieldsOf(row),
       childId: row.child_id,
@@ -194,6 +257,101 @@ export async function savePeriodicPatch(
   });
   if (error) fail("تعذّر حفظ التقرير.", error);
   return { ok: true as const };
+}
+
+type TemplateScope = { classroomId: string; academicYear: string; period: PeriodKey };
+
+async function storeSections(
+  supabase: Db,
+  userId: string,
+  scopes: TemplateScope[],
+  sections: TemplateSection[],
+) {
+  const rows = scopes.flatMap((scope) =>
+    sections.map(normalizeSection).map((section) => ({
+      classroom_id: scope.classroomId,
+      academic_year: scope.academicYear,
+      period: scope.period,
+      section_key: section.key,
+      title: section.title,
+      lang: section.lang,
+      scale: section.scale,
+      sort_order: section.sortOrder,
+      hidden: section.hidden,
+      entries: section.entries,
+      updated_by: userId,
+    })),
+  );
+  const { error } = await supabase
+    .from("periodic_template_sections")
+    .upsert(rows, { onConflict: "classroom_id,academic_year,period,section_key" });
+  if (error) fail("تعذّر حفظ بنود التقرير.", error);
+}
+
+/** Saves only the sections the teacher changed, so colleagues can edit others. */
+export async function saveTemplateSections(
+  supabase: Db,
+  userId: string,
+  input: TemplateScope & { sections: TemplateSection[] },
+) {
+  await storeSections(supabase, userId, [input], input.sections);
+  return { saved: input.sections.length };
+}
+
+/** Gives other classrooms the same activities for the period. Recorded levels stay. */
+export async function copyTemplate(
+  supabase: Db,
+  userId: string,
+  input: TemplateScope & { targetIds: string[] },
+) {
+  const targetIds = input.targetIds.filter((id) => id !== input.classroomId);
+  if (!targetIds.length) return { copied: 0 };
+  const stored = await storedSections(
+    supabase,
+    [input.classroomId, ...targetIds],
+    input.academicYear,
+  );
+  const source = resolveTemplate(stored, input);
+  const sourceKeys = new Set(source.map((section) => section.key));
+  // Sections only the target classroom added are hidden there: both end up identical.
+  for (const classroomId of targetIds) {
+    const extra = resolveTemplate(stored, { ...input, classroomId })
+      .filter((section) => !sourceKeys.has(section.key))
+      .map((section) => ({ ...section, hidden: true }));
+    await storeSections(supabase, userId, [{ ...input, classroomId }], [...source, ...extra]);
+  }
+  return { copied: targetIds.length };
+}
+
+/** Lesson names of the classroom's curriculum, grouped by subject and unit. */
+export async function getCurriculumLessons(supabase: Db, classroomId: string) {
+  const { data, error } = await supabase
+    .from("topics")
+    .select(
+      "id, name_ar, sort_order, subjects!inner(name_ar, sort_order, classroom_id, is_active), lessons(name_ar, sort_order, is_active)",
+    )
+    .eq("subjects.classroom_id", classroomId)
+    .eq("subjects.is_active", true)
+    .eq("is_active", true);
+  if (error) fail("تعذّر تحميل منهج الفصل.", error);
+  const topics = (data ?? []) as unknown as {
+    id: string;
+    name_ar: string;
+    sort_order: number;
+    subjects: { name_ar: string; sort_order: number };
+    lessons: { name_ar: string; sort_order: number; is_active: boolean }[];
+  }[];
+  return topics
+    .sort((a, b) => a.subjects.sort_order - b.subjects.sort_order || a.sort_order - b.sort_order)
+    .map((topic) => ({
+      id: topic.id,
+      label: `${topic.subjects.name_ar} › ${topic.name_ar}`,
+      lessons: topic.lessons
+        .filter((lesson) => lesson.is_active)
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((lesson) => lesson.name_ar),
+    }))
+    .filter((topic) => topic.lessons.length);
 }
 
 /** Creates empty reports for every enrolled child who has none yet. */
@@ -299,7 +457,7 @@ export async function getParentPeriodicReports(
 
   const { data: rows, error } = await supabase
     .from("periodic_reports")
-    .select(`${NOTE_COLUMNS}, academic_year, levels`)
+    .select(`${NOTE_COLUMNS}, academic_year, levels, classroom_id`)
     .in(
       "child_id",
       children.map((child) => child.id),
@@ -309,11 +467,18 @@ export async function getParentPeriodicReports(
     .order("period", { ascending: false });
   if (error) fail("تعذّر تحميل التقارير.", error);
 
-  return (rows ?? []).flatMap((row) => {
+  const published = rows ?? [];
+  const stored = await storedSections(
+    supabase,
+    [...new Set(published.map((row) => row.classroom_id).filter((id): id is string => Boolean(id)))],
+    published[0]?.academic_year ?? "",
+  );
+
+  return published.flatMap((row) => {
     const child = children.find((kid) => kid.id === row.child_id);
     if (!child) return [];
     const notes: PeriodicDocumentData["notes"] = {};
-    for (const other of rows ?? []) {
+    for (const other of published) {
       // The paper lists notes up to the period being read.
       if (
         other.child_id === row.child_id &&
@@ -330,6 +495,15 @@ export async function getParentPeriodicReports(
         classroomName: child.classrooms?.name_ar ?? "—",
         academicYear: row.academic_year,
         period: row.period as PeriodKey,
+        sections: visibleSections(
+          row.classroom_id
+            ? resolveTemplate(stored, {
+                classroomId: row.classroom_id,
+                academicYear: row.academic_year,
+                period: row.period as PeriodKey,
+              })
+            : DEFAULT_TEMPLATE,
+        ),
         levels: levelsOf(row.levels),
         notes,
       },

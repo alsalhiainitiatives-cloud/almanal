@@ -74,7 +74,9 @@ export async function getReportBoard(
   input: ReportInput,
 ): Promise<ReportBoard> {
   const roles = await rolesOf(supabase, userId);
-  const staff = roles.some((r) => STAFF_ROLES.includes(r));
+  // Custom roles (e.g. a deputy head) are school staff too.
+  const { data: schoolStaff } = await supabase.rpc("is_school_staff", { _user_id: userId });
+  const staff = schoolStaff === true || roles.some((r) => STAFF_ROLES.includes(r));
   const teacher = roles.includes("teacher");
   if (!staff && !teacher) throw new Error("التقارير متاحة للمعلمات وإدارة المدرسة فقط.");
 
@@ -100,11 +102,19 @@ export async function getReportBoard(
       .limit(200);
     rows = (data ?? []) as never;
   } else {
-    const { data: links } = await supabase
-      .from("teacher_classrooms")
-      .select("classroom_id")
-      .eq("teacher_id", userId);
-    const ids = [...new Set((links ?? []).map((l) => l.classroom_id).filter(Boolean))];
+    const [{ data: links }, { data: subjectLinks }] = await Promise.all([
+      supabase.from("teacher_classrooms").select("classroom_id").eq("teacher_id", userId),
+      supabase.from("teacher_subjects").select("subjects(classroom_id)").eq("teacher_id", userId),
+    ]);
+    const subjectRooms = (subjectLinks ?? []) as unknown as {
+      subjects: { classroom_id: string | null } | null;
+    }[];
+    const ids = [
+      ...new Set([
+        ...(links ?? []).map((link) => link.classroom_id),
+        ...subjectRooms.map((link) => link.subjects?.classroom_id),
+      ]),
+    ].filter((id): id is string => Boolean(id));
     if (ids.length) {
       const { data } = await supabase
         .from("classrooms")

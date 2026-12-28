@@ -10,3 +10,5 @@
 <!-- LOVABLE:END -->
 - Never use supabaseAdmin (service key) in app code; privileged steps go through SECURITY DEFINER RPCs called with the user's client — the key is absent on the live Cloudflare site.
 - Periodic Montessori reports are separate from lesson assessments; store stable activity codes in `periodic_reports.levels` and merge patches atomically, so concurrent teacher input does not overwrite other activities.
+- Report activities are resolved per classroom and period: `periodic_template_sections` stores only edited sections, `resolveTemplate` falls back to earlier periods and then `periodic-template.ts` — so editing a later period never changes issued reports.
+- Teacher input of lesson assessments writes `performance_level` and `growth_level` together (one shape); reports keep reading them as two scales, so both columns stay.

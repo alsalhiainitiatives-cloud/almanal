@@ -1,5 +1,5 @@
 /** Entry screen of one child's periodic report — one section at a time. */
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight, Printer } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,29 +11,22 @@ import { cn } from "@/lib/utils";
 import type { TriangleLevel, TriangleScale } from "../assessments";
 import type { SaverStatus } from "../coalescing-saver";
 import {
-  ALL_CODES,
   filledCount,
   sectionCodes,
   type PeriodicFields,
   type PeriodicReport,
 } from "../periodic";
-import { PERIODIC_SECTIONS, type PeriodicItem } from "../periodic-template";
+import type { PeriodicItem, PeriodicSection } from "../periodic-template";
 import { AutoSaveStatus } from "./AutoSaveStatus";
 import { EvaluationShapes, type Shape } from "./EvaluationShapes";
 
 const NOTES_TAB = "notes";
-const TABS = [
-  ...PERIODIC_SECTIONS.map((section) => ({
-    key: section.key,
-    title: section.title,
-    codes: sectionCodes(section),
-  })),
-  { key: NOTES_TAB, title: "الملاحظات والاعتماد", codes: [] as string[] },
-];
+const NOTES = { key: NOTES_TAB, title: "الملاحظات والاعتماد", codes: [] as string[] };
 
 export function PeriodicReportEditor({
   childName,
   subtitle,
+  sections,
   report,
   status,
   onRetry,
@@ -48,6 +41,8 @@ export function PeriodicReportEditor({
 }: {
   childName: string;
   subtitle: string;
+  /** The activities of the child's classroom. */
+  sections: PeriodicSection[];
   report: PeriodicReport;
   status: SaverStatus;
   onRetry: () => void;
@@ -60,12 +55,20 @@ export function PeriodicReportEditor({
   onPrevious: (() => void) | null;
   onNext: (() => void) | null;
 }) {
-  const [tab, setTab] = useState(TABS[0]!.key);
-  const index = TABS.findIndex((item) => item.key === tab);
-  const previousTab = TABS[index - 1];
-  const nextTab = TABS[index + 1];
-  const section = PERIODIC_SECTIONS.find((item) => item.key === tab);
-  const filled = filledCount(report.levels);
+  const tabs = useMemo(
+    () => [
+      ...sections.map((item) => ({ key: item.key, title: item.title, codes: sectionCodes(item) })),
+      NOTES,
+    ],
+    [sections],
+  );
+  const codes = useMemo(() => tabs.flatMap((item) => item.codes), [tabs]);
+  const [tab, setTab] = useState(tabs[0]?.key ?? NOTES_TAB);
+  const index = tabs.findIndex((item) => item.key === tab);
+  const previousTab = tabs[index - 1];
+  const nextTab = tabs[index + 1];
+  const section = sections.find((item) => item.key === tab);
+  const filled = filledCount(report.levels, codes);
 
   return (
     <div className="space-y-4">
@@ -78,7 +81,7 @@ export function PeriodicReportEditor({
           <div className="min-w-40 flex-1">
             <h2 className="text-lg font-black text-foreground">{childName}</h2>
             <p className="text-xs font-bold text-muted-foreground">
-              {subtitle} · {filled} من {ALL_CODES.length}
+              {subtitle} · {filled} من {codes.length}
             </p>
           </div>
           <AutoSaveStatus status={status} onRetry={onRetry} />
@@ -119,7 +122,7 @@ export function PeriodicReportEditor({
           </div>
         </div>
         <div role="tablist" aria-label="أقسام التقرير" className="flex gap-1.5 overflow-x-auto pb-1">
-          {TABS.map((item) => (
+          {tabs.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -153,10 +156,10 @@ export function PeriodicReportEditor({
           <div className="grid items-start gap-x-6 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3">
             {section.columns.map((column, columnIndex) => (
               <ul key={columnIndex} className="divide-y divide-border/60 border-y border-border/60">
-                {column.map((entry) =>
+                {column.map((entry, entryIndex) =>
                   "heading" in entry ? (
                     <li
-                      key={entry.heading}
+                      key={`heading-${entryIndex}`}
                       className="bg-gold/15 px-2 py-1.5 text-xs font-black text-foreground"
                     >
                       {entry.heading}

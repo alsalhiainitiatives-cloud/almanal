@@ -20,11 +20,7 @@ import {
   type PeriodicFields,
   type PeriodicLevels,
 } from "../periodic";
-import {
-  PERIODIC_SECTIONS,
-  type PeriodicItem,
-  type PeriodicSection,
-} from "../periodic-template";
+import type { PeriodicItem, PeriodicSection } from "../periodic-template";
 import { EvaluationShapes, SHAPES, ShapeGlyph } from "./EvaluationShapes";
 
 const PRINT_CSS = `
@@ -84,7 +80,7 @@ export function PeriodicReportPrint({
       <article className="mx-auto w-[190mm] text-foreground">
         <Cover data={data} />
         <div className="mt-6 bg-card p-6 print:mt-0 print:p-0">
-          {PERIODIC_SECTIONS.map((section) => (
+          {data.sections.map((section) => (
             <SectionTable key={section.key} section={section} levels={data.levels} />
           ))}
         </div>
