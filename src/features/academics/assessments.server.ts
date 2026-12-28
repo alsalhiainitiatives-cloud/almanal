@@ -51,8 +51,11 @@ export async function getAssessmentBoard(
   userId: string,
   input: { classroomId?: string | null },
 ): Promise<AssessmentBoard> {
-  const roles = await rolesOf(supabase, userId);
-  const staff = roles.some((r) => STAFF_ROLES.includes(r));
+  const [roles, { data: schoolStaff }] = await Promise.all([
+    rolesOf(supabase, userId),
+    supabase.rpc("is_school_staff", { _user_id: userId }),
+  ]);
+  const staff = schoolStaff === true || roles.some((r) => STAFF_ROLES.includes(r));
   const teacher = roles.includes("teacher");
   if (!staff && !teacher) throw new Error("هذا القسم متاح للمعلمات وإدارة المدرسة فقط.");
 
@@ -308,8 +311,9 @@ async function assertLessonInScope(
   lessonId: string,
   classroomId: string,
 ) {
-  const [roles, { data: homeroom }] = await Promise.all([
+  const [roles, { data: schoolStaff }, { data: homeroom }] = await Promise.all([
     rolesOf(supabase, userId),
+    supabase.rpc("is_school_staff", { _user_id: userId }),
     supabase
       .from("teacher_classrooms")
       .select("id")
@@ -317,7 +321,7 @@ async function assertLessonInScope(
       .eq("classroom_id", classroomId)
       .maybeSingle(),
   ]);
-  if (roles.some((r) => STAFF_ROLES.includes(r)) || homeroom?.id) return;
+  if (schoolStaff === true || roles.some((r) => STAFF_ROLES.includes(r)) || homeroom?.id) return;
 
   const { data: lesson } = await supabase
     .from("lessons")

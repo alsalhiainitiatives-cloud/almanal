@@ -49,7 +49,7 @@ import {
   periodicCreate,
   periodicSave,
   periodicSetVisibility,
-} from "../periodic.functions";
+} from "@/lib/periodic.functions";
 import { useAutoSaver } from "../use-auto-saver";
 import type { Shape } from "./EvaluationShapes";
 import { PeriodicReportEditor } from "./PeriodicReportEditor";

@@ -22,11 +22,11 @@ export const Route = createFileRoute("/_authenticated/ams/academics/assessments"
 });
 
 function AssessmentsPage() {
-  const { roles } = useAuth();
+  const { roles, hasAnyPermission } = useAuth();
   const { view } = Route.useSearch();
   const navigate = Route.useNavigate();
 
-  if (!canEditCurriculum(roles)) {
+  if (!canEditCurriculum(roles) && !hasAnyPermission(["assessments.view", "assessments.create", "assessments.update"])) {
     return (
       <AmsShell title="التقييمات">
         <div className="rounded-3xl border-2 border-dashed border-border/70 bg-card p-10 text-center">

@@ -6,7 +6,7 @@ import { FileText, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PERIOD_OPTION_LABELS, type PeriodicDocumentData } from "../periodic";
-import { periodicParentReports } from "../periodic.functions";
+import { periodicParentReports } from "@/lib/periodic.functions";
 import { PeriodicReportPrint } from "./PeriodicReportPrint";
 
 export function ParentPeriodicReports() {

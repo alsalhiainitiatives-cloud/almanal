@@ -119,7 +119,7 @@ function Cover({ data }: { data: PeriodicDocumentData }) {
             <tr key={ar}>
               <td className="w-1/2 border border-primary/40 px-4 py-3 text-right">
                 <span className="font-bold text-muted-foreground">{ar}: </span>
-                <span className="font-black">{arValue}</span>
+                <bdi className="font-black" dir={ar === "العام" ? "ltr" : "auto"}>{arValue}</bdi>
               </td>
               <td dir="ltr" className="w-1/2 border border-primary/40 px-4 py-3 text-left">
                 <span className="font-bold text-muted-foreground">{en}: </span>

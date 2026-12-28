@@ -2,8 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { TriangleLevel } from "./assessments";
-import { ALL_CODES, PERIODS, type PeriodicFields } from "./periodic";
+import type { TriangleLevel } from "@/features/academics/assessments";
+import { ALL_CODES, PERIODS, type PeriodicFields } from "@/features/academics/periodic";
 
 const period = z.enum(PERIODS);
 const academicYear = z.string().regex(/^\d{4}-\d{4}$/);
@@ -40,7 +40,7 @@ export const periodicBoard = createServerFn({ method: "POST" })
     z.object({ classroomId: z.string().uuid().nullable(), academicYear, period }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { getPeriodicBoard } = await import("./periodic.server");
+    const { getPeriodicBoard } = await import("@/features/academics/periodic.server");
     return getPeriodicBoard(context.supabase, context.userId, data);
   });
 
@@ -48,7 +48,7 @@ export const periodicSave = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => saveSchema.parse(data))
   .handler(async ({ data, context }) => {
-    const { savePeriodicPatch } = await import("./periodic.server");
+    const { savePeriodicPatch } = await import("@/features/academics/periodic.server");
     return savePeriodicPatch(context.supabase, {
       ...data,
       levels: data.levels as Record<string, TriangleLevel>,
@@ -62,7 +62,7 @@ export const periodicCreate = createServerFn({ method: "POST" })
     z.object({ classroomId: z.string().uuid().nullable(), academicYear, period }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { createPeriodicReports } = await import("./periodic.server");
+    const { createPeriodicReports } = await import("@/features/academics/periodic.server");
     return createPeriodicReports(context.supabase, context.userId, data);
   });
 
@@ -80,7 +80,7 @@ export const periodicClone = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { clonePeriodicReports } = await import("./periodic.server");
+    const { clonePeriodicReports } = await import("@/features/academics/periodic.server");
     return clonePeriodicReports(context.supabase, data);
   });
 
@@ -90,13 +90,13 @@ export const periodicSetVisibility = createServerFn({ method: "POST" })
     z.object({ childIds, academicYear, period, visible: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { setPeriodicVisibility } = await import("./periodic.server");
+    const { setPeriodicVisibility } = await import("@/features/academics/periodic.server");
     return setPeriodicVisibility(context.supabase, context.userId, data);
   });
 
 export const periodicParentReports = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { getParentPeriodicReports } = await import("./periodic.server");
+    const { getParentPeriodicReports } = await import("@/features/academics/periodic.server");
     return getParentPeriodicReports(context.supabase, context.userId);
   });
