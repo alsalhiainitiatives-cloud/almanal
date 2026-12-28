@@ -1,8 +1,8 @@
 /**
  * Assessments board — rows are children, columns are lessons.
  *
- * Each cell offers the three fixed shapes for performance and for growth. A click
- * shows at once and is saved in the background; month colours, notes and
+ * Each cell offers the three fixed shapes once; the choice records performance
+ * and growth together. A click shows at once and is saved in the background; month colours, notes and
  * evidence live in the details dialog.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,12 +54,11 @@ import {
   monthLabelOfColor,
   normalizeColors,
   selectShape,
+  sharedLevel,
   type AssessmentBoard as Board,
   type AssessmentCell,
   type EvidenceFileKind,
-
   type TriangleLevel,
-  type TriangleScale,
 } from "../assessments";
 import { uploadAssessmentEvidence } from "../assessment-upload";
 import {
@@ -71,7 +70,7 @@ import {
 } from "../assessments.functions";
 import { useAutoSaver } from "../use-auto-saver";
 import { AutoSaveStatus } from "./AutoSaveStatus";
-import { EvaluationShapes, type Shape } from "./EvaluationShapes";
+import { EvaluationShapes, shapeLabel, type Shape } from "./EvaluationShapes";
 
 
 const ALL = "all";
@@ -167,39 +166,21 @@ export function AssessmentsBoard() {
   );
 
   const handleSelect = useCallback(
-    (childId: string, lessonId: string, scale: TriangleScale, shape: Shape) =>
-      updateCell(childId, lessonId, (cell) => {
-        if (scale === "performance") {
-          const next = selectShape(
-            { level: cell.performanceLevel, colors: cell.performanceColors },
-            shape,
-            currentMonthColor(),
-          );
-          return { performanceLevel: next.level, performanceColors: next.colors };
-        }
-        const next = selectShape(
-          { level: cell.growthLevel, colors: cell.growthColors },
-          shape,
-          currentMonthColor(),
-        );
-        return { growthLevel: next.level, growthColors: next.colors };
-      }),
+    (childId: string, lessonId: string, shape: Shape) =>
+      updateCell(childId, lessonId, (cell) => selectShape(cell, shape, currentMonthColor())),
     [updateCell],
   );
 
-  const handleColor = (
-    childId: string,
-    lessonId: string,
-    scale: TriangleScale,
-    lineIndex: number,
-    hex: string,
-  ) =>
+  const handleColor = (childId: string, lessonId: string, lineIndex: number, hex: string) =>
     updateCell(childId, lessonId, (cell) => {
-      const recolor = (colors: string[]) =>
-        normalizeColors(colors).map((color, index) => (index === lineIndex ? hex : color));
-      return scale === "performance"
-        ? { performanceColors: recolor(cell.performanceColors) }
-        : { growthColors: recolor(cell.growthColors) };
+      const recolor = (level: TriangleLevel, colors: string[]) =>
+        normalizeColors(colors).map((color, index) =>
+          index === lineIndex && index < level ? hex : color,
+        );
+      return {
+        performanceColors: recolor(cell.performanceLevel, cell.performanceColors),
+        growthColors: recolor(cell.growthLevel, cell.growthColors),
+      };
     });
 
   const openDetails = useCallback(
@@ -484,29 +465,14 @@ export function AssessmentsBoard() {
                               count={cell.evidences.length}
                             />
                           </div>
-                          <div className="flex flex-wrap items-start justify-center gap-6">
-                            {SCALES.map((scale) => (
-                              <ScaleControl
-                                key={scale}
-                                scale={scale}
-                                level={
-                                  scale === "performance" ? cell.performanceLevel : cell.growthLevel
-                                }
-                                colors={
-                                  scale === "performance"
-                                    ? cell.performanceColors
-                                    : cell.growthColors
-                                }
-                                label={lesson.nameAr}
-                                onSelect={(shape) =>
-                                  handleSelect(focusChild.id, lesson.id, scale, shape)
-                                }
-                                onPick={(line, hex) =>
-                                  handleColor(focusChild.id, lesson.id, scale, line, hex)
-                                }
-                              />
-                            ))}
-                          </div>
+                          <LevelControl
+                            cell={cell}
+                            label={lesson.nameAr}
+                            onSelect={(shape) => handleSelect(focusChild.id, lesson.id, shape)}
+                            onPick={(line, hex) =>
+                              handleColor(focusChild.id, lesson.id, line, hex)
+                            }
+                          />
                           <p className="rounded-2xl border border-border/50 bg-background/60 p-3 text-xs font-bold text-muted-foreground">
                             {cell.note?.trim() ? cell.note : "لا توجد ملاحظة بعد."}
                           </p>
@@ -607,30 +573,14 @@ export function AssessmentsBoard() {
           </DialogHeader>
 
           <div className="space-y-4">
-            <div className="flex flex-wrap justify-center gap-6">
-              {openCell
-                ? SCALES.map((scale) => (
-                    <ScaleControl
-                      key={scale}
-                      scale={scale}
-                      level={
-                        (scale === "performance" ? active?.performanceLevel : active?.growthLevel) ??
-                        0
-                      }
-                      colors={normalizeColors(
-                        scale === "performance" ? active?.performanceColors : active?.growthColors,
-                      )}
-                      label={activeLesson?.nameAr}
-                      onSelect={(shape) =>
-                        handleSelect(openCell.childId, openCell.lessonId, scale, shape)
-                      }
-                      onPick={(line, hex) =>
-                        handleColor(openCell.childId, openCell.lessonId, scale, line, hex)
-                      }
-                    />
-                  ))
-                : null}
-            </div>
+            {openCell ? (
+              <LevelControl
+                cell={active}
+                label={activeLesson?.nameAr}
+                onSelect={(shape) => handleSelect(openCell.childId, openCell.lessonId, shape)}
+                onPick={(line, hex) => handleColor(openCell.childId, openCell.lessonId, line, hex)}
+              />
+            ) : null}
 
             <NoteEditor
               value={active?.note ?? ""}
@@ -795,8 +745,6 @@ function groupLessons(lessons: Board["lessons"]) {
   return subjects;
 }
 
-const SCALES: TriangleScale[] = ["performance", "growth"];
-
 /** Memoized so one click repaints one cell, not the whole classroom grid. */
 const GridCell = memo(function GridCell({
   childId,
@@ -810,26 +758,22 @@ const GridCell = memo(function GridCell({
   lessonId: string;
   label: string;
   cell: AssessmentCell | undefined;
-  onSelect: (childId: string, lessonId: string, scale: TriangleScale, shape: Shape) => void;
+  onSelect: (childId: string, lessonId: string, shape: Shape) => void;
   onOpen: (childId: string, lessonId: string) => void;
 }) {
+  const { level, colors } = sharedLevel(cell);
   return (
     <td className="border-b border-l border-border/30 px-2 py-2 align-top">
-      <div className="space-y-1.5">
-        {SCALES.map((scale) => (
-          <div key={scale} className="flex items-center justify-center gap-1.5">
-            <span className="w-8 text-[10px] font-black text-muted-foreground">
-              {SCALE_LABELS[scale]}
-            </span>
-            <EvaluationShapes
-              scale={scale}
-              level={(scale === "performance" ? cell?.performanceLevel : cell?.growthLevel) ?? 0}
-              colors={scale === "performance" ? cell?.performanceColors : cell?.growthColors}
-              label={label}
-              onSelect={(shape) => onSelect(childId, lessonId, scale, shape)}
-            />
-          </div>
-        ))}
+      <div className="flex flex-col items-center gap-1">
+        <EvaluationShapes
+          scale="both"
+          size="md"
+          level={level}
+          colors={colors}
+          label={label}
+          onSelect={(shape) => onSelect(childId, lessonId, shape)}
+        />
+        <DifferingScales cell={cell} />
       </div>
       <div className="mt-2 flex items-center justify-center">
         <DetailsButton
@@ -859,29 +803,35 @@ function DetailsButton({ onClick, count }: { onClick: () => void; count: number 
   );
 }
 
-function ScaleControl({
-  scale,
-  level,
-  colors,
+/** Older evaluations could rate the two scales differently; say so until re-chosen. */
+function DifferingScales({ cell }: { cell: AssessmentCell | undefined }) {
+  if (!cell || cell.performanceLevel === cell.growthLevel) return null;
+  return (
+    <span className="text-[10px] font-bold text-muted-foreground">
+      {SCALE_LABELS.growth}: {TRIANGLE_LABELS.growth[cell.growthLevel]}
+    </span>
+  );
+}
+
+function LevelControl({
+  cell,
   label,
   onSelect,
   onPick,
 }: {
-  scale: TriangleScale;
-  level: TriangleLevel;
-  colors: string[];
+  cell: AssessmentCell | undefined;
   label: string | undefined;
   onSelect: (shape: Shape) => void;
   onPick: (lineIndex: number, hex: string) => void;
 }) {
+  const { level, colors } = sharedLevel(cell);
   const [chosenLine, setLine] = useState(0);
   const line = Math.min(chosenLine, Math.max(level - 1, 0));
   return (
     <div className="flex flex-col items-center gap-1.5">
-      <span className="text-xs font-black text-muted-foreground">{SCALE_LABELS[scale]}</span>
       <div className="flex items-center gap-1">
         <EvaluationShapes
-          scale={scale}
+          scale="both"
           level={level}
           colors={colors}
           size="md"
@@ -946,7 +896,10 @@ function ScaleControl({
           </PopoverContent>
         </Popover>
       </div>
-      <span className="text-xs font-bold text-foreground">{TRIANGLE_LABELS[scale][level]}</span>
+      <span className="text-xs font-bold text-foreground">
+        {level ? shapeLabel("both", level) : TRIANGLE_LABELS.performance[0]}
+      </span>
+      <DifferingScales cell={cell} />
     </div>
   );
 }

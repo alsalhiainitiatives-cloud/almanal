@@ -72,22 +72,46 @@ export function normalizeColors(raw: unknown): string[] {
   });
 }
 
+type SharedLevels = Pick<
+  AssessmentCell,
+  "performanceLevel" | "growthLevel" | "performanceColors" | "growthColors"
+>;
+
+/** The one level the teacher sees: older rows may carry only one of the two scales. */
+export function sharedLevel(cell: SharedLevels | undefined): {
+  level: TriangleLevel;
+  colors: string[];
+} {
+  if (!cell) return { level: 0, colors: normalizeColors([]) };
+  return cell.performanceLevel > 0
+    ? { level: cell.performanceLevel, colors: cell.performanceColors }
+    : { level: cell.growthLevel, colors: cell.growthColors };
+}
+
 /**
- * Applies a click on one of the three fixed shapes: choosing a shape sets that
- * level, choosing the selected one again clears it. Lines reached now take the
- * month's colour; lines already reached keep the month they were achieved in.
+ * One click on a fixed shape records performance AND growth. Choosing the
+ * selected shape again clears both, unless the two scales still differ — then
+ * the click unifies them. Lines reached now take the month's colour; lines
+ * already reached keep the month they were achieved in.
  */
 export function selectShape(
-  current: { level: TriangleLevel; colors: string[] },
+  cell: SharedLevels,
   shape: 1 | 2 | 3,
   monthColor: string,
-): { level: TriangleLevel; colors: string[] } {
-  const level: TriangleLevel = current.level === shape ? 0 : shape;
-  const colors = normalizeColors(current.colors).map((color, index) => {
-    if (index >= level) return DEFAULT_LINE_COLOR;
-    return color === DEFAULT_LINE_COLOR ? monthColor : color;
-  });
-  return { level, colors };
+): SharedLevels {
+  const clear = cell.performanceLevel === shape && cell.growthLevel === shape;
+  const level: TriangleLevel = clear ? 0 : shape;
+  const recolor = (colors: string[]) =>
+    normalizeColors(colors).map((color, index) => {
+      if (index >= level) return DEFAULT_LINE_COLOR;
+      return color === DEFAULT_LINE_COLOR ? monthColor : color;
+    });
+  return {
+    performanceLevel: level,
+    growthLevel: level,
+    performanceColors: recolor(cell.performanceColors),
+    growthColors: recolor(cell.growthColors),
+  };
 }
 
 /** Uploaded evidence kinds (an evidence may also be an external "link"). */

@@ -15,6 +15,15 @@ import {
 export const SHAPES = [1, 2, 3] as const;
 export type Shape = (typeof SHAPES)[number];
 
+/** "both": one choice records performance and growth together. */
+export type ShapeScale = TriangleScale | "both";
+
+export function shapeLabel(scale: ShapeScale, level: TriangleLevel): string {
+  return scale === "both"
+    ? `${TRIANGLE_LABELS.performance[level]} / ${TRIANGLE_LABELS.growth[level]}`
+    : TRIANGLE_LABELS[scale][level];
+}
+
 /** Base, left side, right side — a shape draws the first `shape` of them. */
 const LINES = [
   { x1: 5, y1: 33, x2: 43, y2: 33 },
@@ -60,7 +69,7 @@ export function EvaluationShapes({
   label,
   onSelect,
 }: {
-  scale: TriangleScale;
+  scale: ShapeScale;
   level: TriangleLevel;
   /** Month colours of the reached lines; omitted where months are not tracked. */
   colors?: string[] | undefined;
@@ -71,7 +80,9 @@ export function EvaluationShapes({
   onSelect?: ((shape: Shape) => void) | undefined;
 }) {
   const sizes = SIZES[size];
-  const prefix = label ? `${label} — ${SCALE_LABELS[scale]}` : SCALE_LABELS[scale];
+  const scaleName =
+    scale === "both" ? `${SCALE_LABELS.performance} و${SCALE_LABELS.growth}` : SCALE_LABELS[scale];
+  const prefix = label ? `${label} — ${scaleName}` : scaleName;
 
   return (
     <div
@@ -108,7 +119,7 @@ export function EvaluationShapes({
             <span
               key={shape}
               role="img"
-              aria-label={`${TRIANGLE_LABELS[scale][shape]}${checked ? " ✓" : ""}`}
+              aria-label={`${shapeLabel(scale, shape)}${checked ? " ✓" : ""}`}
               className={className}
             >
               {content}
@@ -121,8 +132,8 @@ export function EvaluationShapes({
             type="button"
             role="checkbox"
             aria-checked={checked}
-            aria-label={`${prefix}: ${TRIANGLE_LABELS[scale][shape]}`}
-            title={TRIANGLE_LABELS[scale][shape]}
+            aria-label={`${prefix}: ${shapeLabel(scale, shape)}`}
+            title={shapeLabel(scale, shape)}
             onClick={() => onSelect(shape)}
             className={cn(
               className,
