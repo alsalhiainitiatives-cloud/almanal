@@ -582,7 +582,7 @@ function AddEntries({
         </Button>
         <Button type="button" size="sm" disabled={!lines.length} onClick={() => add(lines)}>
           <Plus className="size-4" />
-          {lines.length > 1 ? `إضافة ${lines.length} بنود` : "إضافة البند"}
+          {lines.length > 1 ? `إضافة البنود (${lines.length})` : "إضافة البند"}
         </Button>
       </div>
     </div>
