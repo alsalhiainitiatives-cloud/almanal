@@ -58,7 +58,7 @@ function AssessmentsPage() {
               المتابعة الأسبوعية والشهرية
             </TabsTrigger>
             <TabsTrigger value="periodic" className="font-bold">
-              التقرير النصف سنوي والسنوي
+              المتابعة النصف سنوي والسنوي
             </TabsTrigger>
           </TabsList>
           <TabsContent value="weekly" className="mt-4">
