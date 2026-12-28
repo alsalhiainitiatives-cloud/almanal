@@ -2179,6 +2179,7 @@ export type Database = {
         Row: {
           academic_year: string
           child_id: string
+          classroom_id: string | null
           created_at: string
           created_by: string | null
           id: string
@@ -2198,6 +2199,7 @@ export type Database = {
         Insert: {
           academic_year: string
           child_id: string
+          classroom_id?: string | null
           created_at?: string
           created_by?: string | null
           id?: string
@@ -2216,6 +2218,7 @@ export type Database = {
         Update: {
           academic_year?: string
           child_id?: string
+          classroom_id?: string | null
           created_at?: string
           created_by?: string | null
           id?: string
@@ -2237,6 +2240,70 @@ export type Database = {
             columns: ["child_id"]
             isOneToOne: false
             referencedRelation: "application_children"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "periodic_reports_classroom_id_fkey"
+            columns: ["classroom_id"]
+            isOneToOne: false
+            referencedRelation: "classrooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      periodic_template_sections: {
+        Row: {
+          academic_year: string
+          classroom_id: string
+          created_at: string
+          entries: NonNullable<Json>
+          hidden: boolean
+          lang: string
+          period: string
+          scale: string
+          section_key: string
+          sort_order: number
+          title: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          academic_year: string
+          classroom_id: string
+          created_at?: string
+          entries?: NonNullable<Json>
+          hidden?: boolean
+          lang: string
+          period: string
+          scale: string
+          section_key: string
+          sort_order?: number
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          academic_year?: string
+          classroom_id?: string
+          created_at?: string
+          entries?: NonNullable<Json>
+          hidden?: boolean
+          lang?: string
+          period?: string
+          scale?: string
+          section_key?: string
+          sort_order?: number
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "periodic_template_sections_classroom_id_fkey"
+            columns: ["classroom_id"]
+            isOneToOne: false
+            referencedRelation: "classrooms"
             referencedColumns: ["id"]
           },
         ]
