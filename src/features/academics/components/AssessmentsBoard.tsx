@@ -1,8 +1,9 @@
 /**
  * Assessments board — rows are children, columns are lessons.
  *
- * Each cell carries two clickable triangles (performance + growth), a month
- * colour picker for the triangle lines, and digital evidence upload.
+ * Each cell offers the three fixed shapes for performance and for growth. A click
+ * shows at once and is saved in the background; month colours, notes and
+ * evidence live in the details dialog.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -18,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ import {
   currentMonthColor,
   monthLabelOfColor,
   normalizeColors,
+  selectShape,
   type AssessmentBoard as Board,
   type AssessmentCell,
   type EvidenceFileKind,
@@ -67,17 +69,39 @@ import {
   assessmentsEnsureCell,
   assessmentsSave,
 } from "../assessments.functions";
-import { TeacherEvaluationGuide } from "./TeacherEvaluationGuide";
-import { EvaluationTriangle } from "./EvaluationTriangle";
+import { useAutoSaver } from "../use-auto-saver";
+import { AutoSaveStatus } from "./AutoSaveStatus";
+import { EvaluationShapes, type Shape } from "./EvaluationShapes";
 
 
-const EMPTY_CELL = {
-  performanceLevel: 0 as TriangleLevel,
-  growthLevel: 0 as TriangleLevel,
-  performanceColors: normalizeColors([]),
-  growthColors: normalizeColors([]),
-  note: null as string | null,
+const ALL = "all";
+
+type CellSave = {
+  childId: string;
+  lessonId: string;
+  classroomId: string;
+  performanceLevel: TriangleLevel;
+  growthLevel: TriangleLevel;
+  performanceColors: string[];
+  growthColors: string[];
+  note: string | null;
 };
+
+const latest = (_previous: CellSave, next: CellSave) => next;
+
+function emptyCell(childId: string, lessonId: string): AssessmentCell {
+  return {
+    id: "",
+    childId,
+    lessonId,
+    performanceLevel: 0,
+    growthLevel: 0,
+    performanceColors: normalizeColors([]),
+    growthColors: normalizeColors([]),
+    note: null,
+    evidences: [],
+  };
+}
 
 export function AssessmentsBoard() {
   const loadBoard = useServerFn(assessmentsBoard);
@@ -88,14 +112,18 @@ export function AssessmentsBoard() {
   const queryClient = useQueryClient();
 
   const [classroomId, setClassroomId] = useState<string | null>(null);
-  const [focusChildId, setFocusChildId] = useState<string>("all");
+  const [focusChildId, setFocusChildId] = useState<string>(ALL);
+  const [subjectChoice, setSubjectChoice] = useState<string | null>(null);
+  const [topicChoice, setTopicChoice] = useState<string>(ALL);
   const [openCell, setOpenCell] = useState<{ childId: string; lessonId: string } | null>(null);
 
 
-  const queryKey = ["assessments-board", classroomId];
+  const queryKey = useMemo(() => ["assessments-board", classroomId], [classroomId]);
   const { data, isLoading, error } = useQuery({
     queryKey,
     queryFn: () => loadBoard({ data: { classroomId } }) as Promise<Board>,
+    // A refetch while a click is still being saved would show the old value.
+    refetchOnWindowFocus: false,
   });
 
   const cellMap = useMemo(() => {
@@ -104,24 +132,80 @@ export function AssessmentsBoard() {
     return map;
   }, [data?.cells]);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["assessments-board"] });
+  const { saver, status } = useAutoSaver<CellSave>((value) => saveCell({ data: value }), latest);
 
-  const save = useMutation({
-    mutationFn: async (input: {
-      childId: string;
-      lessonId: string;
-      performanceLevel: TriangleLevel;
-      growthLevel: TriangleLevel;
-      performanceColors: string[];
-      growthColors: string[];
-      note?: string | null;
-    }) => {
-      if (!data?.selectedClassroomId) throw new Error("لا يوجد فصل محدد.");
-      return saveCell({ data: { ...input, classroomId: data.selectedClassroomId } });
+  const invalidate = async () => {
+    await saver.flush();
+    await queryClient.invalidateQueries({ queryKey: ["assessments-board"] });
+  };
+
+  const updateCell = useCallback(
+    (childId: string, lessonId: string, change: (cell: AssessmentCell) => Partial<AssessmentCell>) => {
+      const board = queryClient.getQueryData<Board>(queryKey);
+      if (!board?.selectedClassroomId) return;
+      const existing = board.cells.find((c) => c.childId === childId && c.lessonId === lessonId);
+      const base = existing ?? emptyCell(childId, lessonId);
+      const next: AssessmentCell = { ...base, ...change(base) };
+      queryClient.setQueryData<Board>(queryKey, {
+        ...board,
+        cells: existing
+          ? board.cells.map((c) => (c === existing ? next : c))
+          : [...board.cells, next],
+      });
+      saver.schedule(`${childId}|${lessonId}`, {
+        childId,
+        lessonId,
+        classroomId: board.selectedClassroomId,
+        performanceLevel: next.performanceLevel,
+        growthLevel: next.growthLevel,
+        performanceColors: next.performanceColors,
+        growthColors: next.growthColors,
+        note: next.note,
+      });
     },
-    onSuccess: invalidate,
-    onError: (e: Error) => toast.error(e.message || "تعذّر حفظ التقييم."),
-  });
+    [queryClient, queryKey, saver],
+  );
+
+  const handleSelect = useCallback(
+    (childId: string, lessonId: string, scale: TriangleScale, shape: Shape) =>
+      updateCell(childId, lessonId, (cell) => {
+        if (scale === "performance") {
+          const next = selectShape(
+            { level: cell.performanceLevel, colors: cell.performanceColors },
+            shape,
+            currentMonthColor(),
+          );
+          return { performanceLevel: next.level, performanceColors: next.colors };
+        }
+        const next = selectShape(
+          { level: cell.growthLevel, colors: cell.growthColors },
+          shape,
+          currentMonthColor(),
+        );
+        return { growthLevel: next.level, growthColors: next.colors };
+      }),
+    [updateCell],
+  );
+
+  const handleColor = (
+    childId: string,
+    lessonId: string,
+    scale: TriangleScale,
+    lineIndex: number,
+    hex: string,
+  ) =>
+    updateCell(childId, lessonId, (cell) => {
+      const recolor = (colors: string[]) =>
+        normalizeColors(colors).map((color, index) => (index === lineIndex ? hex : color));
+      return scale === "performance"
+        ? { performanceColors: recolor(cell.performanceColors) }
+        : { growthColors: recolor(cell.growthColors) };
+    });
+
+  const openDetails = useCallback(
+    (childId: string, lessonId: string) => setOpenCell({ childId, lessonId }),
+    [],
+  );
 
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const [uploadTarget, setUploadTarget] = useState<{ childId: string; lessonId: string } | null>(
@@ -226,83 +310,23 @@ export function AssessmentsBoard() {
   const activeLesson = board.lessons.find((l) => l.id === openCell?.lessonId);
 
   const focusChild =
-    focusChildId === "all" ? null : (board.children.find((c) => c.id === focusChildId) ?? null);
+    focusChildId === ALL ? null : (board.children.find((c) => c.id === focusChildId) ?? null);
 
-  /** Shared cell mutations so both the grid and the focused child view behave the same. */
-  const cycleFor = (
-    childId: string,
-    lessonId: string,
-    cell: { performanceLevel: TriangleLevel; growthLevel: TriangleLevel; performanceColors: string[]; growthColors: string[]; note: string | null },
-    scale: TriangleScale,
-    level: TriangleLevel,
-  ) => {
-    const colors =
-      scale === "performance"
-        ? [...normalizeColors(cell.performanceColors)]
-        : [...normalizeColors(cell.growthColors)];
-    if (level > 0) {
-      const idx = level - 1;
-      if (!colors[idx] || colors[idx] === DEFAULT_LINE_COLOR) colors[idx] = currentMonthColor();
-    }
-    save.mutate({
-      childId,
-      lessonId,
-      performanceLevel: scale === "performance" ? level : cell.performanceLevel,
-      growthLevel: scale === "growth" ? level : cell.growthLevel,
-      performanceColors:
-        scale === "performance" ? colors : normalizeColors(cell.performanceColors),
-      growthColors: scale === "growth" ? colors : normalizeColors(cell.growthColors),
-      note: cell.note,
-    });
-  };
-
-  const setColorFor = (
-    childId: string,
-    lessonId: string,
-    cell: { performanceLevel: TriangleLevel; growthLevel: TriangleLevel; performanceColors: string[]; growthColors: string[]; note: string | null },
-    scale: TriangleScale,
-    lineIndex: number,
-    hex: string,
-  ) => {
-    const colors =
-      scale === "performance"
-        ? [...normalizeColors(cell.performanceColors)]
-        : [...normalizeColors(cell.growthColors)];
-    colors[lineIndex] = hex;
-    const level = scale === "performance" ? cell.performanceLevel : cell.growthLevel;
-    const nextLevel = Math.max(level, lineIndex + 1) as TriangleLevel;
-    save.mutate({
-      childId,
-      lessonId,
-      performanceLevel: scale === "performance" ? nextLevel : cell.performanceLevel,
-      growthLevel: scale === "growth" ? nextLevel : cell.growthLevel,
-      performanceColors:
-        scale === "performance" ? colors : normalizeColors(cell.performanceColors),
-      growthColors: scale === "growth" ? colors : normalizeColors(cell.growthColors),
-      note: cell.note,
-    });
-  };
-
-  const DetailsButton = ({ childId, lessonId, count }: { childId: string; lessonId: string; count: number }) => (
-    <button
-      type="button"
-      onClick={() => setOpenCell({ childId, lessonId })}
-      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[10px] font-black text-primary shadow-sm transition hover:bg-primary hover:text-primary-foreground"
-    >
-      <Paperclip className="size-3.5" />
-      التفاصيل والأدلة
-      {count ? (
-        <span className="grid size-4 place-items-center rounded-full bg-primary text-[9px] font-black text-primary-foreground">
-          {count}
-        </span>
-      ) : null}
-    </button>
-  );
+  // One subject at a time by default: the full curriculum is hundreds of columns.
+  const subjects = [...new Set(board.lessons.map((l) => l.subjectNameAr))];
+  const subject =
+    subjectChoice === ALL || (subjectChoice && subjects.includes(subjectChoice))
+      ? subjectChoice
+      : (subjects[0] ?? ALL);
+  const subjectLessons =
+    subject === ALL ? board.lessons : board.lessons.filter((l) => l.subjectNameAr === subject);
+  const topics = [...new Set(subjectLessons.map((l) => l.topicNameAr))];
+  const topic = topics.includes(topicChoice) ? topicChoice : ALL;
+  const lessons =
+    topic === ALL ? subjectLessons : subjectLessons.filter((l) => l.topicNameAr === topic);
 
   return (
     <div className="space-y-5">
-      <TeacherEvaluationGuide />
-
       {/* Toolbar */}
       <div className="flex flex-wrap items-end gap-3 rounded-3xl border border-border/60 bg-card/80 p-4">
         <div className="min-w-56 space-y-1.5">
@@ -311,7 +335,9 @@ export function AssessmentsBoard() {
             value={board.selectedClassroomId ?? ""}
             onValueChange={(value) => {
               setClassroomId(value);
-              setFocusChildId("all");
+              setFocusChildId(ALL);
+              setSubjectChoice(null);
+              setTopicChoice(ALL);
             }}
           >
             <SelectTrigger>
@@ -333,7 +359,7 @@ export function AssessmentsBoard() {
               <SelectValue placeholder="كل الأطفال" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">كل الأطفال (شبكة الفصل)</SelectItem>
+              <SelectItem value={ALL}>كل الأطفال (شبكة الفصل)</SelectItem>
               {board.children.map((child) => (
                 <SelectItem key={child.id} value={child.id}>
                   {child.nameAr}
@@ -343,7 +369,50 @@ export function AssessmentsBoard() {
             </SelectContent>
           </Select>
         </div>
+        {subjects.length ? (
+          <div className="min-w-48 space-y-1.5">
+            <label className="text-[11px] font-black text-muted-foreground">المادة</label>
+            <Select
+              value={subject}
+              onValueChange={(value) => {
+                setSubjectChoice(value);
+                setTopicChoice(ALL);
+              }}
+            >
+              <SelectTrigger aria-label="المادة">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {subjects.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+                {subjects.length > 1 ? <SelectItem value={ALL}>كل المواد</SelectItem> : null}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+        {topics.length > 1 ? (
+          <div className="min-w-48 space-y-1.5">
+            <label className="text-[11px] font-black text-muted-foreground">الوحدة</label>
+            <Select value={topic} onValueChange={setTopicChoice}>
+              <SelectTrigger aria-label="الوحدة">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>كل الوحدات</SelectItem>
+                {topics.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
         <div className="flex-1" />
+        <AutoSaveStatus status={status} onRetry={() => void saver.flush()} />
         <MonthLegend />
       </div>
 
@@ -384,11 +453,11 @@ export function AssessmentsBoard() {
             <h2 className="mt-1 text-2xl font-black text-foreground">{focusChild.nameAr}</h2>
             <p className="mt-1 text-xs font-bold text-muted-foreground">
               {focusChild.studentNumber ? `${focusChild.studentNumber} · ` : ""}
-              {board.lessons.length} درسًا في منهج الفصل
+              {lessons.length} درسًا معروضًا
             </p>
           </div>
 
-          {groupLessons(board.lessons).map((subject) => (
+          {groupLessons(lessons).map((subject) => (
             <section key={subject.nameAr} className="space-y-3">
               <h3
                 className="rounded-2xl px-4 py-2 text-sm font-black text-white"
@@ -401,10 +470,8 @@ export function AssessmentsBoard() {
                   <p className="text-xs font-black text-muted-foreground">{topic.nameAr}</p>
                   <div className="grid gap-4 lg:grid-cols-2">
                     {topic.lessons.map((lesson) => {
-                      const cell = cellOf(focusChild.id, lesson.id) ?? {
-                        ...EMPTY_CELL,
-                        evidences: [],
-                      };
+                      const cell =
+                        cellOf(focusChild.id, lesson.id) ?? emptyCell(focusChild.id, lesson.id);
                       return (
                         <article
                           key={lesson.id}
@@ -413,50 +480,32 @@ export function AssessmentsBoard() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <h4 className="text-base font-black text-foreground">{lesson.nameAr}</h4>
                             <DetailsButton
-                              childId={focusChild.id}
-                              lessonId={lesson.id}
-                              count={"evidences" in cell ? cell.evidences.length : 0}
+                              onClick={() => openDetails(focusChild.id, lesson.id)}
+                              count={cell.evidences.length}
                             />
                           </div>
-                          <div className="flex flex-wrap items-start justify-center gap-8 rounded-2xl bg-muted/40 p-4">
-                            <ScaleControl
-                              scale="performance"
-                              level={cell.performanceLevel}
-                              colors={normalizeColors(cell.performanceColors)}
-                              size={82}
-                              onCycle={(next) =>
-                                cycleFor(focusChild.id, lesson.id, cell, "performance", next)
-                              }
-                              onPick={(line, hex) =>
-                                setColorFor(focusChild.id, lesson.id, cell, "performance", line, hex)
-                              }
-                            />
-                            <ScaleControl
-                              scale="growth"
-                              level={cell.growthLevel}
-                              colors={normalizeColors(cell.growthColors)}
-                              size={82}
-                              onCycle={(next) =>
-                                cycleFor(focusChild.id, lesson.id, cell, "growth", next)
-                              }
-                              onPick={(line, hex) =>
-                                setColorFor(focusChild.id, lesson.id, cell, "growth", line, hex)
-                              }
-                            />
-                          </div>
-                          <div className="grid gap-2 text-[11px] font-bold text-muted-foreground sm:grid-cols-2">
-                            <p>
-                              {SCALE_LABELS.performance}:{" "}
-                              <span className="text-foreground">
-                                {TRIANGLE_LABELS.performance[cell.performanceLevel]}
-                              </span>
-                            </p>
-                            <p>
-                              {SCALE_LABELS.growth}:{" "}
-                              <span className="text-foreground">
-                                {TRIANGLE_LABELS.growth[cell.growthLevel]}
-                              </span>
-                            </p>
+                          <div className="flex flex-wrap items-start justify-center gap-6">
+                            {SCALES.map((scale) => (
+                              <ScaleControl
+                                key={scale}
+                                scale={scale}
+                                level={
+                                  scale === "performance" ? cell.performanceLevel : cell.growthLevel
+                                }
+                                colors={
+                                  scale === "performance"
+                                    ? cell.performanceColors
+                                    : cell.growthColors
+                                }
+                                label={lesson.nameAr}
+                                onSelect={(shape) =>
+                                  handleSelect(focusChild.id, lesson.id, scale, shape)
+                                }
+                                onPick={(line, hex) =>
+                                  handleColor(focusChild.id, lesson.id, scale, line, hex)
+                                }
+                              />
+                            ))}
                           </div>
                           <p className="rounded-2xl border border-border/50 bg-background/60 p-3 text-xs font-bold text-muted-foreground">
                             {cell.note?.trim() ? cell.note : "لا توجد ملاحظة بعد."}
@@ -478,7 +527,7 @@ export function AssessmentsBoard() {
                 <th className="sticky top-0 right-0 z-30 w-56 border-b border-l border-border/60 bg-card px-4 py-3 text-xs font-black text-foreground">
                   الطفل
                 </th>
-                {board.lessons.map((lesson) => (
+                {lessons.map((lesson) => (
                   <th
                     key={lesson.id}
                     className="sticky top-0 z-20 min-w-40 border-b border-l border-border/40 bg-card px-3 py-2 align-bottom"
@@ -515,45 +564,17 @@ export function AssessmentsBoard() {
                       </span>
                     ) : null}
                   </th>
-                  {board.lessons.map((lesson) => {
-                    const cell = cellOf(child.id, lesson.id) ?? { ...EMPTY_CELL, evidences: [] };
-                    return (
-                      <td
-                        key={lesson.id}
-                        className="border-b border-l border-border/30 px-2 py-2 align-top"
-                      >
-                        <div className="flex items-start justify-center gap-1.5">
-                          <ScaleControl
-                            scale="performance"
-                            level={cell.performanceLevel}
-                            colors={normalizeColors(cell.performanceColors)}
-                            onCycle={(next) =>
-                              cycleFor(child.id, lesson.id, cell, "performance", next)
-                            }
-                            onPick={(line, hex) =>
-                              setColorFor(child.id, lesson.id, cell, "performance", line, hex)
-                            }
-                          />
-                          <ScaleControl
-                            scale="growth"
-                            level={cell.growthLevel}
-                            colors={normalizeColors(cell.growthColors)}
-                            onCycle={(next) => cycleFor(child.id, lesson.id, cell, "growth", next)}
-                            onPick={(line, hex) =>
-                              setColorFor(child.id, lesson.id, cell, "growth", line, hex)
-                            }
-                          />
-                        </div>
-                        <div className="mt-2 flex items-center justify-center">
-                          <DetailsButton
-                            childId={child.id}
-                            lessonId={lesson.id}
-                            count={"evidences" in cell ? cell.evidences.length : 0}
-                          />
-                        </div>
-                      </td>
-                    );
-                  })}
+                  {lessons.map((lesson) => (
+                    <GridCell
+                      key={lesson.id}
+                      childId={child.id}
+                      lessonId={lesson.id}
+                      label={`${child.nameAr}، ${lesson.nameAr}`}
+                      cell={cellOf(child.id, lesson.id)}
+                      onSelect={handleSelect}
+                      onOpen={openDetails}
+                    />
+                  ))}
                 </tr>
               ))}
             </tbody>
@@ -586,53 +607,41 @@ export function AssessmentsBoard() {
           </DialogHeader>
 
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              {(["performance", "growth"] as TriangleScale[]).map((scale) => {
-                const level = (scale === "performance"
-                  ? (active?.performanceLevel ?? 0)
-                  : (active?.growthLevel ?? 0)) as TriangleLevel;
-                return (
-                  <div
-                    key={scale}
-                    className="rounded-2xl border border-border/60 bg-background/60 p-3 text-center"
-                  >
-                    <p className="text-[11px] font-black text-muted-foreground">
-                      {SCALE_LABELS[scale]}
-                    </p>
-                    <div className="mt-2 grid place-items-center">
-                      <EvaluationTriangle
-                        scale={scale}
-                        level={level}
-                        colors={normalizeColors(
-                          scale === "performance" ? active?.performanceColors : active?.growthColors,
-                        )}
-                        size={64}
-                        readOnly
-                      />
-                    </div>
-                    <p className="mt-2 text-xs font-black text-foreground">
-                      {TRIANGLE_LABELS[scale][level]}
-                    </p>
-                  </div>
-                );
-              })}
+            <div className="flex flex-wrap justify-center gap-6">
+              {openCell
+                ? SCALES.map((scale) => (
+                    <ScaleControl
+                      key={scale}
+                      scale={scale}
+                      level={
+                        (scale === "performance" ? active?.performanceLevel : active?.growthLevel) ??
+                        0
+                      }
+                      colors={normalizeColors(
+                        scale === "performance" ? active?.performanceColors : active?.growthColors,
+                      )}
+                      label={activeLesson?.nameAr}
+                      onSelect={(shape) =>
+                        handleSelect(openCell.childId, openCell.lessonId, scale, shape)
+                      }
+                      onPick={(line, hex) =>
+                        handleColor(openCell.childId, openCell.lessonId, scale, line, hex)
+                      }
+                    />
+                  ))
+                : null}
             </div>
 
             <NoteEditor
               value={active?.note ?? ""}
               onSave={(note) => {
                 if (!openCell) return;
-                save.mutate({
-                  childId: openCell.childId,
-                  lessonId: openCell.lessonId,
-                  performanceLevel: (active?.performanceLevel ?? 0) as TriangleLevel,
-                  growthLevel: (active?.growthLevel ?? 0) as TriangleLevel,
-                  performanceColors: normalizeColors(active?.performanceColors),
-                  growthColors: normalizeColors(active?.growthColors),
-                  note,
-                });
+                updateCell(openCell.childId, openCell.lessonId, () => ({
+                  note: note.trim() || null,
+                }));
+                void saver.flush();
               }}
-              saving={save.isPending}
+              saving={status === "saving"}
             />
 
             <div className="space-y-2">
@@ -786,42 +795,105 @@ function groupLessons(lessons: Board["lessons"]) {
   return subjects;
 }
 
+const SCALES: TriangleScale[] = ["performance", "growth"];
+
+/** Memoized so one click repaints one cell, not the whole classroom grid. */
+const GridCell = memo(function GridCell({
+  childId,
+  lessonId,
+  label,
+  cell,
+  onSelect,
+  onOpen,
+}: {
+  childId: string;
+  lessonId: string;
+  label: string;
+  cell: AssessmentCell | undefined;
+  onSelect: (childId: string, lessonId: string, scale: TriangleScale, shape: Shape) => void;
+  onOpen: (childId: string, lessonId: string) => void;
+}) {
+  return (
+    <td className="border-b border-l border-border/30 px-2 py-2 align-top">
+      <div className="space-y-1.5">
+        {SCALES.map((scale) => (
+          <div key={scale} className="flex items-center justify-center gap-1.5">
+            <span className="w-8 text-[10px] font-black text-muted-foreground">
+              {SCALE_LABELS[scale]}
+            </span>
+            <EvaluationShapes
+              scale={scale}
+              level={(scale === "performance" ? cell?.performanceLevel : cell?.growthLevel) ?? 0}
+              colors={scale === "performance" ? cell?.performanceColors : cell?.growthColors}
+              label={label}
+              onSelect={(shape) => onSelect(childId, lessonId, scale, shape)}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center justify-center">
+        <DetailsButton
+          onClick={() => onOpen(childId, lessonId)}
+          count={cell?.evidences.length ?? 0}
+        />
+      </div>
+    </td>
+  );
+});
+
+function DetailsButton({ onClick, count }: { onClick: () => void; count: number }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[10px] font-black text-primary shadow-sm transition hover:bg-primary hover:text-primary-foreground"
+    >
+      <Paperclip className="size-3.5" />
+      التفاصيل والأدلة
+      {count ? (
+        <span className="grid size-4 place-items-center rounded-full bg-primary text-[9px] font-black text-primary-foreground">
+          {count}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 function ScaleControl({
   scale,
   level,
   colors,
-  size,
-  onCycle,
+  label,
+  onSelect,
   onPick,
 }: {
   scale: TriangleScale;
   level: TriangleLevel;
   colors: string[];
-  size?: number;
-  onCycle: (next: TriangleLevel) => void;
+  label: string | undefined;
+  onSelect: (shape: Shape) => void;
   onPick: (lineIndex: number, hex: string) => void;
 }) {
   const [line, setLine] = useState(0);
   return (
-    <div className="flex flex-col items-center gap-1">
-      <span className={cn("font-black text-muted-foreground", size ? "text-xs" : "text-[9px]")}>
-        {SCALE_LABELS[scale]}
-      </span>
+    <div className="flex flex-col items-center gap-1.5">
+      <span className="text-xs font-black text-muted-foreground">{SCALE_LABELS[scale]}</span>
       <div className="flex items-center gap-1">
-        <EvaluationTriangle
+        <EvaluationShapes
           scale={scale}
           level={level}
           colors={colors}
-          size={size}
-          onCycle={onCycle}
+          size="md"
+          label={label}
+          onSelect={onSelect}
         />
         <Popover>
-
           <PopoverTrigger asChild>
             <button
               type="button"
+              disabled={level === 0}
               title="اختيار لون الشهر"
-              className="grid size-6 place-items-center rounded-lg border border-border/60 bg-background/70 hover:border-primary/50"
+              className="grid size-6 place-items-center rounded-lg border border-border/60 bg-background/70 hover:border-primary/50 disabled:opacity-40"
             >
               <Palette className="size-3.5 text-muted-foreground" />
             </button>
@@ -830,7 +902,7 @@ function ScaleControl({
             <div>
               <p className="text-[11px] font-black text-muted-foreground">الضلع</p>
               <div className="mt-1 flex gap-1">
-                {["القاعدة", "الضلع الأيسر", "الضلع الأيمن"].map((label, index) => (
+                {["القاعدة", "الضلع الأيسر", "الضلع الأيمن"].slice(0, level).map((label, index) => (
                   <button
                     key={label}
                     type="button"
@@ -873,6 +945,7 @@ function ScaleControl({
           </PopoverContent>
         </Popover>
       </div>
+      <span className="text-xs font-bold text-foreground">{TRIANGLE_LABELS[scale][level]}</span>
     </div>
   );
 }

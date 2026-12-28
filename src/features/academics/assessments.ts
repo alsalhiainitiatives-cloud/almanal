@@ -72,6 +72,24 @@ export function normalizeColors(raw: unknown): string[] {
   });
 }
 
+/**
+ * Applies a click on one of the three fixed shapes: choosing a shape sets that
+ * level, choosing the selected one again clears it. Lines reached now take the
+ * month's colour; lines already reached keep the month they were achieved in.
+ */
+export function selectShape(
+  current: { level: TriangleLevel; colors: string[] },
+  shape: 1 | 2 | 3,
+  monthColor: string,
+): { level: TriangleLevel; colors: string[] } {
+  const level: TriangleLevel = current.level === shape ? 0 : shape;
+  const colors = normalizeColors(current.colors).map((color, index) => {
+    if (index >= level) return DEFAULT_LINE_COLOR;
+    return color === DEFAULT_LINE_COLOR ? monthColor : color;
+  });
+  return { level, colors };
+}
+
 /** Uploaded evidence kinds (an evidence may also be an external "link"). */
 export type UploadedEvidenceKind = "image" | "video" | "pdf";
 export type EvidenceFileKind = UploadedEvidenceKind | "link";

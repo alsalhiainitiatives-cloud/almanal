@@ -200,16 +200,6 @@ export async function getAssessmentBoard(
     student_number: string | null;
   }[];
 
-  const { data: assessmentRows } = childRows.length
-    ? await supabase
-        .from("lesson_assessments")
-        .select(
-          "id, child_id, lesson_id, performance_level, growth_level, performance_colors, growth_colors, note_ar, assessment_evidences (id, file_path, external_url, file_type, file_name)",
-        )
-        .eq("classroom_id", selected)
-        .limit(4000)
-    : { data: [] as never[] };
-
   type RawRow = {
     id: string;
     child_id: string;
@@ -230,7 +220,21 @@ export async function getAssessmentBoard(
       | null;
   };
 
-  const raw = (assessmentRows ?? []) as unknown as RawRow[];
+  // A classroom can exceed the 1000 rows the API returns at once.
+  const raw: RawRow[] = [];
+  for (let from = 0; childRows.length; from += 1000) {
+    const { data: page, error } = await supabase
+      .from("lesson_assessments")
+      .select(
+        "id, child_id, lesson_id, performance_level, growth_level, performance_colors, growth_colors, note_ar, assessment_evidences (id, file_path, external_url, file_type, file_name)",
+      )
+      .eq("classroom_id", selected)
+      .order("id")
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    raw.push(...((page ?? []) as unknown as RawRow[]));
+    if ((page ?? []).length < 1000) break;
+  }
   const urls = await signEvidence(
     supabase,
     raw.flatMap((r) => (r.assessment_evidences ?? []).map((e) => e.file_path ?? "")),
@@ -304,16 +308,16 @@ async function assertLessonInScope(
   lessonId: string,
   classroomId: string,
 ) {
-  const roles = await rolesOf(supabase, userId);
-  if (roles.some((r) => STAFF_ROLES.includes(r))) return;
-
-  const { data: homeroom } = await supabase
-    .from("teacher_classrooms")
-    .select("id")
-    .eq("teacher_id", userId)
-    .eq("classroom_id", classroomId)
-    .maybeSingle();
-  if (homeroom?.id) return;
+  const [roles, { data: homeroom }] = await Promise.all([
+    rolesOf(supabase, userId),
+    supabase
+      .from("teacher_classrooms")
+      .select("id")
+      .eq("teacher_id", userId)
+      .eq("classroom_id", classroomId)
+      .maybeSingle(),
+  ]);
+  if (roles.some((r) => STAFF_ROLES.includes(r)) || homeroom?.id) return;
 
   const { data: lesson } = await supabase
     .from("lessons")
@@ -337,13 +341,6 @@ async function assertLessonInScope(
 export async function saveAssessment(supabase: Db, userId: string, input: SaveAssessmentInput) {
   await assertLessonInScope(supabase, userId, input.lessonId, input.classroomId);
 
-  const { data: existing } = await supabase
-    .from("lesson_assessments")
-    .select("id")
-    .eq("child_id", input.childId)
-    .eq("lesson_id", input.lessonId)
-    .maybeSingle();
-
   const payload = {
     performance_level: input.performanceLevel,
     growth_level: input.growthLevel,
@@ -353,11 +350,15 @@ export async function saveAssessment(supabase: Db, userId: string, input: SaveAs
     updated_by: userId,
   };
 
-  if (existing?.id) {
-    const { error } = await supabase.from("lesson_assessments").update(payload).eq("id", existing.id);
-    if (error) throw new Error(error.message);
-    return { id: existing.id };
-  }
+  const { data: updated, error: updateError } = await supabase
+    .from("lesson_assessments")
+    .update(payload)
+    .eq("child_id", input.childId)
+    .eq("lesson_id", input.lessonId)
+    .select("id")
+    .maybeSingle();
+  if (updateError) throw new Error(updateError.message);
+  if (updated) return { id: updated.id };
 
   const { data, error } = await supabase
     .from("lesson_assessments")
