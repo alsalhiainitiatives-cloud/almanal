@@ -9,3 +9,4 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 - Never use supabaseAdmin (service key) in app code; privileged steps go through SECURITY DEFINER RPCs called with the user's client — the key is absent on the live Cloudflare site.
+- Periodic Montessori reports are separate from lesson assessments; store stable activity codes in `periodic_reports.levels` and merge patches atomically, so concurrent teacher input does not overwrite other activities.
