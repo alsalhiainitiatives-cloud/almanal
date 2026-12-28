@@ -2175,6 +2175,72 @@ export type Database = {
           },
         ]
       }
+      periodic_reports: {
+        Row: {
+          academic_year: string
+          child_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          levels: NonNullable<Json>
+          notes_ar: string | null
+          notes_en: string | null
+          period: string
+          principal_name: string | null
+          published: boolean
+          report_date: string | null
+          teacher_name_ar: string | null
+          teacher_name_en: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          academic_year: string
+          child_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          levels?: NonNullable<Json>
+          notes_ar?: string | null
+          notes_en?: string | null
+          period: string
+          principal_name?: string | null
+          published?: boolean
+          report_date?: string | null
+          teacher_name_ar?: string | null
+          teacher_name_en?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          academic_year?: string
+          child_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          levels?: NonNullable<Json>
+          notes_ar?: string | null
+          notes_en?: string | null
+          period?: string
+          principal_name?: string | null
+          published?: boolean
+          report_date?: string | null
+          teacher_name_ar?: string | null
+          teacher_name_en?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "periodic_reports_child_id_fkey"
+            columns: ["child_id"]
+            isOneToOne: false
+            referencedRelation: "application_children"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       permissions: {
         Row: {
           action: string
@@ -4254,6 +4320,16 @@ export type Database = {
         Args: { _classroom_id: string }
         Returns: string[]
       }
+      clone_periodic_reports: {
+        Args: {
+          _academic_year: string
+          _child_ids: string[]
+          _source_child?: string
+          _source_period: string
+          _target_period: string
+        }
+        Returns: number
+      }
       dispatch_notification: {
         Args: {
           _application_id?: string
@@ -4391,6 +4467,16 @@ export type Database = {
       revoke_my_other_sessions: {
         Args: { _ip: string; _user_agent: string }
         Returns: number
+      }
+      save_periodic_report: {
+        Args: {
+          _academic_year: string
+          _child_id: string
+          _fields: Json
+          _levels: Json
+          _period: string
+        }
+        Returns: string
       }
       set_classroom_parent_posting: {
         Args: { _allowed: boolean; _classroom_id: string }
