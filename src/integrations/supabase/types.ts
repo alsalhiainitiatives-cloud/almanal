@@ -2175,6 +2175,40 @@ export type Database = {
           },
         ]
       }
+      periodic_report_signoffs: {
+        Row: {
+          parent_id: string
+          report_id: string
+          signed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          parent_id: string
+          report_id: string
+          signed_at?: string
+        }
+        Update: {
+          parent_id?: string
+          report_id?: string
+          signed_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "periodic_report_signoffs_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "periodic_report_signoffs_report_id_fkey"
+            columns: ["report_id"]
+            isOneToOne: true
+            referencedRelation: "periodic_reports"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       periodic_reports: {
         Row: {
           academic_year: string
@@ -2188,8 +2222,11 @@ export type Database = {
           notes_en: string | null
           period: string
           principal_name: string | null
+          principal_signer: string | null
           published: boolean
           report_date: string | null
+          teacher_ar_signer: string | null
+          teacher_en_signer: string | null
           teacher_name_ar: string | null
           teacher_name_en: string | null
           updated_at: string
@@ -2208,8 +2245,11 @@ export type Database = {
           notes_en?: string | null
           period: string
           principal_name?: string | null
+          principal_signer?: string | null
           published?: boolean
           report_date?: string | null
+          teacher_ar_signer?: string | null
+          teacher_en_signer?: string | null
           teacher_name_ar?: string | null
           teacher_name_en?: string | null
           updated_at?: string
@@ -2227,8 +2267,11 @@ export type Database = {
           notes_en?: string | null
           period?: string
           principal_name?: string | null
+          principal_signer?: string | null
           published?: boolean
           report_date?: string | null
+          teacher_ar_signer?: string | null
+          teacher_en_signer?: string | null
           teacher_name_ar?: string | null
           teacher_name_en?: string | null
           updated_at?: string
@@ -2247,6 +2290,27 @@ export type Database = {
             columns: ["classroom_id"]
             isOneToOne: false
             referencedRelation: "classrooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "periodic_reports_principal_signer_fkey"
+            columns: ["principal_signer"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "periodic_reports_teacher_ar_signer_fkey"
+            columns: ["teacher_ar_signer"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "periodic_reports_teacher_en_signer_fkey"
+            columns: ["teacher_en_signer"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -4089,6 +4153,45 @@ export type Database = {
         }
         Relationships: []
       }
+      user_signatures: {
+        Row: {
+          created_at: string
+          enabled: boolean
+          image: string
+          places: string[]
+          report_name: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          enabled?: boolean
+          image: string
+          places?: string[]
+          report_name?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          enabled?: boolean
+          image?: string
+          places?: string[]
+          report_name?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_signatures_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       waiting_list_entries: {
         Row: {
           application_id: string
@@ -4383,6 +4486,10 @@ export type Database = {
           parent_name: string
         }[]
       }
+      classroom_signer: {
+        Args: { _classroom_id: string; _name: string }
+        Returns: string
+      }
       classroom_teacher_ids: {
         Args: { _classroom_id: string }
         Returns: string[]
@@ -4397,6 +4504,11 @@ export type Database = {
         }
         Returns: number
       }
+      current_principal: { Args: Record<PropertyKey, never>; Returns: string }
+      current_principal_name: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       dispatch_notification: {
         Args: {
           _application_id?: string
@@ -4409,6 +4521,10 @@ export type Database = {
           _user_ids: string[]
         }
         Returns: number
+      }
+      document_signatures: {
+        Args: { _classroom_id?: string; _place: string }
+        Returns: Json
       }
       duplicate_child_national_ids: {
         Args: {
@@ -4496,6 +4612,12 @@ export type Database = {
           status: string
         }[]
       }
+      periodic_report_signatures: {
+        Args: { _academic_year: string; _child_id: string }
+        Returns: Json
+      }
+      person_name_tokens: { Args: { _name: string }; Returns: string[] }
+      principal_signer: { Args: { _name: string }; Returns: string }
       profile_cards: {
         Args: { _ids: string[] }
         Returns: {
@@ -4535,6 +4657,7 @@ export type Database = {
         Args: { _ip: string; _user_agent: string }
         Returns: number
       }
+      same_person_name: { Args: { _a: string; _b: string }; Returns: boolean }
       save_periodic_report: {
         Args: {
           _academic_year: string
@@ -4548,6 +4671,10 @@ export type Database = {
       set_classroom_parent_posting: {
         Args: { _allowed: boolean; _classroom_id: string }
         Returns: boolean
+      }
+      signature_slot: {
+        Args: { _place: string; _user_id: string }
+        Returns: Json
       }
       study_plan_child_id: { Args: { _plan_id: string }; Returns: string }
       study_plan_classroom_id: { Args: { _plan_id: string }; Returns: string }
